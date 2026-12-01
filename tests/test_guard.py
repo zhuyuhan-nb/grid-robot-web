@@ -8,8 +8,6 @@ import pytest
 from game import World, E_GO_BUSY, E_ROUTE_BROKEN
 import game as g
 
-pytestmark = pytest.mark.skip(reason="具身方向任务未完成：按 EMBODIED-TASK.md 打完两处补丁后删除本行")
-
 
 def test_go_busy_blocks_manual(monkeypatch):
     """补丁一：前往途中，手动移动必须被 GO_BUSY 拦截。"""

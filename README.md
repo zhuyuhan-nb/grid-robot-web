@@ -1,6 +1,6 @@
 # grid-robot-web
 
-巡逻机器人二维仿真 · 基础版（Web + Flask）。
+巡逻机器人二维仿真 · 一个用 Flask + Canvas 做的 12×9 网格小游戏：可以手动操控，也能点一下地图让机器人自己寻路过去。
 
 - 地图 12×9，障碍格见 `game.py` 的 `WALLS`
 - 方向键 / WASD / 屏幕按钮手动移动；点击地图任意格子让机器人**自动前往**
@@ -36,7 +36,7 @@ docker run -d --name robot -p 5000:5000 grid-robot-web
 ## 提交的镜像地址
 
 <!-- 结业前填写：docker push 后把这行下面的占位替换成真实地址 -->
-`ghcr.io/<你的用户名>/grid-robot-web:latest`
+`ghcr.io/karry099rain13/grid-robot-web:latest`
 
 ## 验收对照（基础版 7 项）
 
