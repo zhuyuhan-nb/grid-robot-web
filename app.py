@@ -2,11 +2,13 @@
 
 本地运行：python app.py   →   http://127.0.0.1:5000
 """
+import os
+
 from flask import Flask, jsonify, request, send_from_directory
 
 from game import (world, E_BAD_ACTION, E_BAD_TARGET, E_OUT_OF_RANGE, E_HIT_WALL,
                   E_GO_BUSY, E_ROUTE_BROKEN, CANNOT_GO, E_NOT_GOING,
-                  COLS, ROWS, WALLS, inside)
+                  COLS, ROWS, WALLS, inside, STEP_SECONDS)
 
 app = Flask(__name__, static_folder="static")
 
@@ -31,7 +33,8 @@ def index():
 
 @app.get("/api/map")
 def api_map():
-    return jsonify(cols=COLS, rows=ROWS, walls=sorted(list(w) for w in WALLS))
+    return jsonify(cols=COLS, rows=ROWS, walls=sorted(list(w) for w in WALLS),
+                   step_seconds=STEP_SECONDS)
 
 
 @app.get("/api/robot")
@@ -91,4 +94,4 @@ def api_reset():
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))

@@ -17,7 +17,7 @@ import time
 
 # ---------------- 地图 ----------------
 COLS, ROWS = 12, 9
-WALLS = {(3, 2), (3, 3), (7, 5), (8, 5)}   # ← 演示者可修改
+WALLS = {(6, 2), (3, 2), (7, 4), (1, 5)}   # ← 演示者可修改
 
 DIRS = {"N": (0, -1), "E": (1, 0), "S": (0, 1), "W": (-1, 0)}
 TURN_LEFT = {"N": "W", "W": "S", "S": "E", "E": "N"}
@@ -70,6 +70,8 @@ class World:
             if action not in ("forward", "back", "turnL", "turnR"):
                 return False, E_BAD_ACTION
             # ★ 补丁一（EMBODIED-TASK.md 第 2 步）在这行注释之后插入 ★
+            if r.mode == "going":
+                return False, E_GO_BUSY
             if action == "turnL":
                 r.facing = TURN_LEFT[r.facing]
                 r.mode = "free"
@@ -126,7 +128,13 @@ class World:
             route = self.find_route((self.robot.x, self.robot.y), target)
             if route is None:
                 # ★ 补丁二（EMBODIED-TASK.md 第 3 步）：把下面这行的 CANNOT_GO 换成 E_ROUTE_BROKEN ★
-                return False, CANNOT_GO
+                return False, E_ROUTE_BROKEN
+            # 目标就是当前格：路线只有起点，无需启动线程。
+            # 否则 run() 会访问 route[1] 越界崩溃，going 状态永远无法解除（手动控制被永久锁定）。
+            if len(route) <= 1:
+                self.robot.mode = "free"
+                self.go_state = None
+                return True, None
             self.robot.mode = "going"
             self.go_state = {"route": route, "step": 0, "target": list(target)}
 
@@ -137,6 +145,10 @@ class World:
                 with self.LOCK:
                     st = self.go_state
                     if st is None or not getattr(t, "keep", True):
+                        return
+                    if st["step"] >= len(st["route"]) - 1:
+                        self.robot.mode = "free"
+                        self.go_state = None
                         return
                     st["step"] += 1
                     r = self.robot

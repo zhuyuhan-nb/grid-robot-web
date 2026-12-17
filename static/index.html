@@ -17,6 +17,14 @@
   .warn-btn { border-color: #c2410c; color: #c2410c; }
   #msg { min-height: 22px; font-size: 14px; color: #b34a0a; }
   #state { font-family: Consolas, monospace; font-size: 13px; color: #4b545c; }
+  #panel { border: 1px solid #d5dce1; background: #fff; border-radius: 6px;
+           padding: 12px 14px; margin-top: 16px; }
+  #panel h2 { font-size: 14px; margin: 0 0 8px; color: #3b4650; }
+  #analysis { font-family: Consolas, monospace; font-size: 13px; line-height: 1.8;
+              color: #2b333a; white-space: pre-line; }
+  #events { font-family: Consolas, monospace; font-size: 12px; line-height: 1.7;
+            color: #4b545c; max-height: 140px; overflow-y: auto; }
+  .ev-warn { color: #b34a0a; }
   .tip { font-size: 12px; color: #6b747e; margin-top: 10px; }
 </style>
 </head>
@@ -37,21 +45,58 @@
 
   <div id="msg"></div>
   <div id="state">loading…</div>
-  <div class="tip">前往途中手动移动会被锁定——这是异常处理守卫（具身智能方向任务）。</div>
+
+  <div id="panel">
+    <h2>运行分析</h2>
+    <div id="analysis">loading…</div>
+    <h2 style="margin-top: 12px;">情况记录</h2>
+    <div id="events"></div>
+  </div>
+
+  <div class="tip">绿色「起点」是初始位置；橙色「目标」是本次目的地，到达后消失。前往途中手动控制会被锁定——这是异常处理守卫（具身智能方向任务）。到达目标后自动恢复；想提前恢复点「取消前往」，回到初始位置点「重置」。</div>
 
 <script>
 const COLS = 12, ROWS = 9, CELL = 36;
+const START = [1, 1];                 // 与 game.py 里 Robot 的初始位置一致
+const share = new URLSearchParams(location.search).get("sharecode");
 const cvs = document.getElementById("board"), ctx = cvs.getContext("2d");
-let walls = [], robot = { x: 1, y: 1, facing: "E", mode: "free", note: "" },
-    go = { active: false, step: 0, total: 0 };
+let walls = [], stepSeconds = 0.6,
+    robot = { x: 1, y: 1, facing: "E", mode: "free", note: "" },
+    go = { active: false, step: 0, total: 0, target: null };
+let lastNote = "", lastTask = "尚无自动前往任务", stopReason = "", events = [], msgTimer = null;
+
+// 相对路径请求自动带上分享码，保证线上发布版也能读到状态
+function url(path) {
+  return share ? path + (path.includes("?") ? "&" : "?") + "sharecode=" + encodeURIComponent(share) : path;
+}
 
 function draw() {
   ctx.clearRect(0, 0, cvs.width, cvs.height);
+  ctx.lineWidth = 1;
   ctx.strokeStyle = "#c9d1d6";
   for (let x = 0; x < COLS; x++) for (let y = 0; y < ROWS; y++)
     ctx.strokeRect(x * CELL, y * CELL, CELL, CELL);
+
+  // 起点标记
+  ctx.fillStyle = "rgba(47,125,91,0.12)";
+  ctx.fillRect(START[0] * CELL + 1, START[1] * CELL + 1, CELL - 2, CELL - 2);
+  ctx.fillStyle = "#2f7d5b"; ctx.font = "10px sans-serif";
+  ctx.fillText("起点", START[0] * CELL + 8, START[1] * CELL + 14);
+
   ctx.fillStyle = "#5b6b7a";
   for (const [wx, wy] of walls) ctx.fillRect(wx * CELL + 2, wy * CELL + 2, CELL - 4, CELL - 4);
+
+  // 目的地标记：只在这次前往任务进行中出现，到达即消失
+  if (go.active && go.target) {
+    const [gx, gy] = go.target;
+    ctx.fillStyle = "rgba(232,131,12,0.18)";
+    ctx.fillRect(gx * CELL + 1, gy * CELL + 1, CELL - 2, CELL - 2);
+    ctx.strokeStyle = "#c2410c"; ctx.lineWidth = 2;
+    ctx.strokeRect(gx * CELL + 3, gy * CELL + 3, CELL - 6, CELL - 6);
+    ctx.fillStyle = "#c2410c"; ctx.font = "10px sans-serif";
+    ctx.fillText("目标", gx * CELL + 8, gy * CELL + 14);
+  }
+
   const cx = robot.x * CELL + CELL / 2, cy = robot.y * CELL + CELL / 2;
   ctx.fillStyle = robot.mode === "blocked" ? "#c2410c" : "#e8830c";
   ctx.beginPath(); ctx.arc(cx, cy, 11, 0, Math.PI * 2); ctx.fill();
@@ -64,21 +109,83 @@ function draw() {
 async function api(path, body) {
   const opt = body ? { method: "POST", headers: { "Content-Type": "application/json" },
                        body: JSON.stringify(body) } : {};
-  const r = await fetch(path, opt);
+  const r = await fetch(url(path), opt);
   const j = await r.json();
-  if (!r.ok && j.message) showMsg(j.message);
+  if (!r.ok && j.message) { showMsg(j.message); logEvent(j.message, true); }
   return j;
 }
 
-function showMsg(t) { document.getElementById("msg").textContent = t || ""; }
+function showMsg(t) {
+  const el = document.getElementById("msg");
+  el.textContent = t || "";
+  clearTimeout(msgTimer);
+  if (t) msgTimer = setTimeout(() => { el.textContent = ""; }, 3000);
+}
+
+function logEvent(text, warn) {
+  events.unshift({ time: new Date().toLocaleTimeString("zh-CN", { hour12: false }),
+                   text: text, warn: !!warn });
+  events = events.slice(0, 8);
+  const box = document.getElementById("events");
+  box.replaceChildren(...events.map(e => {
+    const d = document.createElement("div");
+    if (e.warn) d.className = "ev-warn";
+    d.textContent = `[${e.time}] ${e.text}`;
+    return d;
+  }));
+}
+
+function renderAnalysis(remain, totalSteps) {
+  const lines = [];
+  lines.push("模式：" + (go.active ? "自动前往中（手动控制已锁定）"
+             : robot.mode === "blocked" ? "受阻，原地停留" : "手动控制可用"));
+  lines.push(`起点 (${START}) · 当前 (${robot.x}, ${robot.y}) · 朝向 ${robot.facing}`);
+  if (go.active) {
+    lines.push(`目的地 (${go.target}) · 已走 ${go.step}/${totalSteps} 步 · 剩余 ${remain} 步`);
+    lines.push(`预计约 ${(remain * stepSeconds).toFixed(1)} 秒后到达（每步 ${stepSeconds} 秒），到达即自动解锁`);
+    lines.push(`直线距目标 ${Math.abs(robot.x - go.target[0]) + Math.abs(robot.y - go.target[1])} 格`);
+  } else {
+    lines.push(`目的地：无（橙色「目标」消失即本次前往结束）`);
+    lines.push(`最近一次任务：${lastTask}`);
+  }
+  if (robot.note) lines.push(`异常：${robot.note}`);
+  document.getElementById("analysis").textContent = lines.join("\n");
+}
 
 async function refresh() {
   const s = await api("/api/state");
-  robot = s.robot; go = s.go; draw();
+  const prev = go;
+  robot = s.robot; go = s.go;
+
+  // 状态变化 → 记一条情况，便于判断"何时结束"
+  if (!prev.active && go.active) {
+    stopReason = "";
+    logEvent(`发起自动前往 → (${go.target})，共 ${go.total - 1} 步，手动控制锁定`);
+  } else if (prev.active && !go.active) {
+    if (stopReason === "reset") {
+      lastTask = `已重置取消，回到起点 (${START})`;
+      logEvent(`已重置：回到起点 (${START})，朝向 E，前往任务取消`);
+    } else if (stopReason === "cancel") {
+      lastTask = `已手动取消，停在 (${robot.x}, ${robot.y})`;
+      logEvent(`已取消前往，停在 (${robot.x}, ${robot.y})，手动控制恢复`);
+    } else {
+      lastTask = `已到达目标 (${prev.target})，前往结束`;
+      logEvent(`已到达目标 (${prev.target})，本次前往结束，手动控制恢复`);
+    }
+    stopReason = "";
+  }
+  if (robot.note && robot.note !== lastNote) { showMsg(robot.note); logEvent(robot.note, true); }
+  lastNote = robot.note;
+
+  const totalSteps = go.active ? go.total - 1 : 0;
+  const remain = go.active ? Math.max(0, totalSteps - go.step) : 0;
+  draw();
   document.getElementById("state").textContent =
-    `位置 (${robot.x}, ${robot.y}) · 朝向 ${robot.facing} · 模式 ${robot.mode}` +
-    (go.active ? ` · 前往中 ${go.step}/${go.total} → (${go.target})` : "");
-  if (!robot.note) showMsg("");
+    `位置 (${robot.x}, ${robot.y}) · 朝向 ${robot.facing} · ` +
+    (go.active
+      ? `自动前往中 ${go.step}/${totalSteps} 步 → (${go.target}) · 剩余 ${remain} 步（约 ${(remain * stepSeconds).toFixed(1)} 秒）· 手动控制已锁定（点「取消前往」解除）`
+      : `模式 ${robot.mode} · 手动控制可用`);
+  renderAnalysis(remain, totalSteps);
 }
 
 document.querySelectorAll("button[data-act]").forEach(b =>
@@ -88,11 +195,21 @@ cvs.onclick = async e => {
   const rect = cvs.getBoundingClientRect();
   const tx = Math.floor((e.clientX - rect.left) / CELL),
         ty = Math.floor((e.clientY - rect.top) / CELL);
-  await api("/api/go", { target: [tx, ty] }); refresh();
+  const j = await api("/api/go", { target: [tx, ty] });
+  if (!j.active && !j.error) logEvent(`点击的就是当前位置 (${tx}, ${ty})，无需前往`);
+  refresh();
 };
 
-document.getElementById("stopBtn").onclick = async () => { await api("/api/stop"); refresh(); };
-document.getElementById("resetBtn").onclick = async () => { await api("/api/reset"); refresh(); };
+document.getElementById("stopBtn").onclick = async () => {
+  stopReason = "cancel";
+  await api("/api/stop"); refresh();
+};
+document.getElementById("resetBtn").onclick = async () => {
+  stopReason = "reset";
+  await api("/api/reset");
+  showMsg("已重置：回到初始点 (1,1)，朝向 E");
+  refresh();
+};
 
 document.addEventListener("keydown", async e => {
   const map = { ArrowUp: "forward", ArrowDown: "back", ArrowLeft: "turnL", ArrowRight: "turnR",
@@ -101,7 +218,10 @@ document.addEventListener("keydown", async e => {
 });
 
 (async () => {
-  walls = (await api("/api/map")).walls.map(w => [w[0], w[1]]);
+  const m = await api("/api/map");
+  walls = m.walls.map(w => [w[0], w[1]]);
+  stepSeconds = m.step_seconds || 0.6;
+  logEvent(`页面就绪：地图 ${m.cols}×${m.rows}，起点 (${START})，点击格子设置目的地`);
   await refresh();
   setInterval(refresh, 500);
 })();
