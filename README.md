@@ -36,7 +36,7 @@ docker run -d --name robot -p 5000:5000 grid-robot-web
 ## 提交的镜像地址
 
 <!-- 结业前填写：docker push 后把这行下面的占位替换成真实地址 -->
-`ghcr.io/<你的用户名>/grid-robot-web:latest`
+`ghcr.io/<karry099rain13>/grid-robot-web:latest`
 
 ## 验收对照（基础版 7 项）
 
